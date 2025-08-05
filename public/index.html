@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Apigee API Monitoring Dashboard</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.4/socket.io.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            background-color: #f5f5f5;
+            color: #333;
+        }
+
+        .header {
+            background: linear-gradient(135deg, #667eea 0%, #764ba2 100%);
+            color: white;
+            padding: 1rem 2rem;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+
+        .header h1 {
+            font-size: 2rem;
+            margin-bottom: 0.5rem;
+        }
+
+        .header p {
+            opacity: 0.9;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            padding: 2rem;
+        }
+
+        .dashboard-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+            gap: 2rem;
+            margin-bottom: 2rem;
+        }
+
+        .card {
+            background: white;
+            border-radius: 12px;
+            padding: 1.5rem;
+            box-shadow: 0 4px 20px rgba(0,0,0,0.1);
+            transition: transform 0.3s ease;
+        }
+
+        .card:hover {
+            transform: translateY(-5px);
+        }
+
+        .card h3 {
+            color: #667eea;
+            margin-bottom: 1rem;
+            font-size: 1.2rem;
+        }
+
+        .metric {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 0.8rem;
+            padding: 0.5rem;
+            background: #f8f9fa;
+            border-radius: 8px;
+        }
+
+        .metric-label {
+            font-weight: 500;
+        }
+
+        .metric-value {
+            font-weight: bold;
+            color: #667eea;
+        }
+
+        .status {
+            display: inline-block;
+            padding: 0.3rem 0.8rem;
+            border-radius: 20px;
+            font-size: 0.9rem;
+            font-weight: 500;
+        }
+
+        .status.healthy {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .status.unhealthy {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .status.unknown {
+            background: #fff3cd;
+            color: #856404;
+        }
+
+        .endpoints-list {
+            max-height: 400px;
+            overflow-y: auto;
+        }
+
+        .endpoint-item {
+            padding: 1rem;
+            border: 1px solid #e9ecef;
+            border-radius: 8px;
+            margin-bottom: 0.5rem;
+            background: white;
+        }
+
+        .endpoint-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 0.5rem;
+        }
+
+        .endpoint-name {
+            font-weight: 600;
+            color: #333;
+        }
+
+        .endpoint-details {
+            font-size: 0.9rem;
+            color: #666;
+        }
+
+        .button {
+            background: #667eea;
+            color: white;
+            border: none;
+            padding: 0.6rem 1.2rem;
+            border-radius: 6px;
+            cursor: pointer;
+            font-size: 0.9rem;
+            transition: background 0.3s ease;
+        }
+
+        .button:hover {
+            background: #5a67d8;
+        }
+
+        .button.secondary {
+            background: #6c757d;
+        }
+
+        .button.secondary:hover {
+            background: #5a6268;
+        }
+
+        .modal {
+            display: none;
+            position: fixed;
+            z-index: 1000;
+            left: 0;
+            top: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0,0,0,0.5);
+        }
+
+        .modal-content {
+            background-color: white;
+            margin: 5% auto;
+            padding: 2rem;
+            border-radius: 12px;
+            width: 90%;
+            max-width: 600px;
+            box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+        }
+
+        .close {
+            color: #aaa;
+            float: right;
+            font-size: 28px;
+            font-weight: bold;
+            cursor: pointer;
+        }
+
+        .close:hover {
+            color: #333;
+        }
+
+        .form-group {
+            margin-bottom: 1rem;
+        }
+
+        .form-group label {
+            display: block;
+            margin-bottom: 0.5rem;
+            font-weight: 500;
+        }
+
+        .form-group input, .form-group select {
+            width: 100%;
+            padding: 0.6rem;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+            font-size: 0.9rem;
+        }
+
+        .connection-status {
+            position: fixed;
+            top: 1rem;
+            right: 1rem;
+            padding: 0.5rem 1rem;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-weight: 500;
+        }
+
+        .connection-status.connected {
+            background: #d4edda;
+            color: #155724;
+        }
+
+        .connection-status.disconnected {
+            background: #f8d7da;
+            color: #721c24;
+        }
+
+        .chart-container {
+            position: relative;
+            height: 300px;
+        }
+
+        @media (max-width: 768px) {
+            .dashboard-grid {
+                grid-template-columns: 1fr;
+            }
+            
+            .container {
+                padding: 1rem;
+            }
+        }
+
+        @keyframes slideIn {
+            from {
+                transform: translateX(100%);
+                opacity: 0;
+            }
+            to {
+                transform: translateX(0);
+                opacity: 1;
+            }
+        }
+
+        @keyframes slideOut {
+            from {
+                transform: translateX(0);
+                opacity: 1;
+            }
+            to {
+                transform: translateX(100%);
+                opacity: 0;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🚀 Apigee API Monitoring Dashboard</h1>
+        <p>Real-time monitoring and alerting for your Apigee API infrastructure</p>
+    </div>
+
+    <div class="connection-status" id="connectionStatus">
+        <span id="connectionText">Connecting...</span>
+    </div>
+
+    <div class="container">
+        <div class="dashboard-grid">
+            <!-- Overview Metrics -->
+            <div class="card">
+                <h3>📊 Overview</h3>
+                <div class="metric">
+                    <span class="metric-label">Total Endpoints</span>
+                    <span class="metric-value" id="totalEndpoints">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Healthy Endpoints</span>
+                    <span class="metric-value" id="healthyEndpoints">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Unhealthy Endpoints</span>
+                    <span class="metric-value" id="unhealthyEndpoints">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Overall Uptime</span>
+                    <span class="metric-value" id="overallUptime">100%</span>
+                </div>
+            </div>
+
+            <!-- Performance Metrics -->
+            <div class="card">
+                <h3>⚡ Performance</h3>
+                <div class="metric">
+                    <span class="metric-label">Total Requests</span>
+                    <span class="metric-value" id="totalRequests">0</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Success Rate</span>
+                    <span class="metric-value" id="successRate">100%</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Avg Response Time</span>
+                    <span class="metric-value" id="avgResponseTime">0ms</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Failed Requests</span>
+                    <span class="metric-value" id="failedRequests">0</span>
+                </div>
+            </div>
+
+            <!-- Response Time Chart -->
+            <div class="card">
+                <h3>📈 Response Time Trend</h3>
+                <div class="chart-container">
+                    <canvas id="responseTimeChart"></canvas>
+                </div>
+            </div>
+
+            <!-- System Status -->
+            <div class="card">
+                <h3>🔧 System Status</h3>
+                <div class="metric">
+                    <span class="metric-label">Monitoring Service</span>
+                    <span class="status healthy" id="monitoringStatus">Running</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Last Update</span>
+                    <span class="metric-value" id="lastUpdate">Just now</span>
+                </div>
+                <div class="metric">
+                    <span class="metric-label">Connection</span>
+                    <span class="status healthy" id="connectionStatusMetric">Connected</span>
+                </div>
+            </div>
+        </div>
+
+        <!-- Endpoints Management -->
+        <div class="card">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+                <h3>🎯 Monitored Endpoints</h3>
+                <div>
+                    <button class="button secondary" onclick="showApigeeModal()" style="margin-right: 0.5rem;">📡 Load Apigee APIs</button>
+                    <button class="button" onclick="showAddEndpointModal()">+ Add Endpoint</button>
+                </div>
+            </div>
+            <div class="endpoints-list" id="endpointsList">
+                <p style="text-align: center; color: #666; padding: 2rem;">No endpoints configured. Add your first endpoint to start monitoring.</p>
+            </div>
+        </div>
+
+        <!-- Apigee Integration Section -->
+        <div class="card">
+            <h3>🏢 Apigee Integration</h3>
+            <div class="metric">
+                <span class="metric-label">Organization</span>
+                <span class="metric-value" id="apigeeOrg">Not Connected</span>
+            </div>
+            <div class="metric">
+                <span class="metric-label">Connection Status</span>
+                <span class="status unknown" id="apigeeStatus">Testing...</span>
+            </div>
+            <div style="margin-top: 1rem;">
+                <button class="button secondary" onclick="testApigeeConnection()">Test Connection</button>
+                <button class="button secondary" onclick="loadApigeeProxies()" style="margin-left: 0.5rem;">Load Proxies</button>
+            </div>
+        </div>
+    </div>
+
+    </div>
+
+        <!-- Email Alerts Configuration -->
+        <div class="card">
+            <h3>📧 Email Alerts</h3>
+            <div class="metric">
+                <span class="metric-label">Alert Status</span>
+                <span class="status unknown" id="alertStatus">Loading...</span>
+            </div>
+            <div class="metric">
+                <span class="metric-label">Recipients</span>
+                <span class="metric-value" id="alertRecipients">0</span>
+            </div>
+            <div class="metric">
+                <span class="metric-label">Cooldown Period</span>
+                <span class="metric-value" id="alertCooldown">5 minutes</span>
+            </div>
+            <div style="margin-top: 1rem;">
+                <button class="button secondary" onclick="showAlertsModal()">Configure Alerts</button>
+                <button class="button secondary" onclick="testEmailAlert()" style="margin-left: 0.5rem;">Test Email</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Apigee Modal -->
+    <div id="apigeeModal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="hideApigeeModal()">&times;</span>
+            <h2 style="margin-bottom: 1.5rem;">Load Apigee API Proxies</h2>
+            <div id="apigeeContent">
+                <div class="form-group">
+                    <label for="apigeeEnvironment">Environment</label>
+                    <select id="apigeeEnvironment">
+                        <option value="test">Test</option>
+                        <option value="prod">Production</option>
+                    </select>
+                </div>
+                <div id="apigeeProxiesList" style="max-height: 300px; overflow-y: auto; margin: 1rem 0; border: 1px solid #ddd; border-radius: 6px; padding: 1rem;">
+                    <p style="text-align: center; color: #666;">Click "Load Proxies" to fetch from Apigee</p>
+                </div>
+                <div style="text-align: right; margin-top: 2rem;">
+                    <button type="button" class="button secondary" onclick="loadApigeeProxiesInModal()">Load Proxies</button>
+                    <button type="button" class="button secondary" onclick="hideApigeeModal()" style="margin-left: 1rem;">Cancel</button>
+                    <button type="button" class="button" onclick="addSelectedProxies()" style="margin-left: 1rem;">Add Selected</button>
+                </div>
+            </div>
+        </div>
+    </div>
+        <div class="modal-content">
+            <span class="close" onclick="hideAddEndpointModal()">&times;</span>
+            <h2 style="margin-bottom: 1.5rem;">Add New Endpoint</h2>
+            <form id="addEndpointForm">
+                <div class="form-group">
+                    <label for="endpointName">Endpoint Name *</label>
+                    <input type="text" id="endpointName" required placeholder="e.g., User API">
+                </div>
+                <div class="form-group">
+                    <label for="endpointUrl">URL *</label>
+                    <input type="url" id="endpointUrl" required placeholder="https://api.example.com/users">
+                </div>
+                <div class="form-group">
+                    <label for="endpointMethod">HTTP Method</label>
+                    <select id="endpointMethod">
+                        <option value="GET">GET</option>
+                        <option value="POST">POST</option>
+                        <option value="PUT">PUT</option>
+                        <option value="DELETE">DELETE</option>
+                    </select>
+                </div>
+                <div class="form-group">
+                    <label for="expectedStatus">Expected Status Code</label>
+                    <input type="number" id="expectedStatus" value="200" min="100" max="599">
+                </div>
+                <div class="form-group">
+                    <label for="timeout">Timeout (ms)</label>
+                    <input type="number" id="timeout" value="5000" min="1000">
+                </div>
+                <div style="text-align: right; margin-top: 2rem;">
+                    <button type="button" class="button secondary" onclick="hideAddEndpointModal()">Cancel</button>
+                    <button type="submit" class="button" style="margin-left: 1rem;">Add Endpoint</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Email Alerts Modal -->
+    <div id="alertsModal" class="modal">
+        <div class="modal-content">
+            <span class="close" onclick="hideAlertsModal()">&times;</span>
+            <h2 style="margin-bottom: 1.5rem;">📧 Email Alert Configuration</h2>
+            <form id="alertConfigForm">
+                <div class="form-group">
+                    <label for="alertEnabled">
+                        <input type="checkbox" id="alertEnabled" style="margin-right: 0.5rem;">
+                        Enable Email Alerts
+                    </label>
+                </div>
+                <div class="form-group">
+                    <label for="alertEmails">Email Recipients (one per line)</label>
+                    <textarea id="alertEmails" rows="4" placeholder="admin@yourcompany.com&#10;devops@yourcompany.com&#10;monitoring@yourcompany.com" style="width: 100%; padding: 0.75rem; border: 1px solid #ddd; border-radius: 4px; font-family: inherit; resize: vertical;"></textarea>
+                </div>
+                <div class="form-group">
+                    <label for="alertCooldownInput">Cooldown Period (minutes)</label>
+                    <input type="number" id="alertCooldownInput" value="5" min="1" max="60" placeholder="5">
+                    <small style="color: #666; display: block; margin-top: 0.25rem;">Minimum time between alerts for the same endpoint</small>
+                </div>
+                <div style="background: #f0f8ff; padding: 1rem; border-radius: 4px; margin: 1rem 0;">
+                    <p style="margin: 0; color: #0066cc;">
+                        <strong>📬 Email Configuration Status:</strong> 
+                        <span id="emailConfigStatus">Checking...</span>
+                    </p>
+                </div>
+                <div style="text-align: right; margin-top: 2rem;">
+                    <button type="button" class="button secondary" onclick="testEmailConnection()">Test Connection</button>
+                    <button type="button" class="button secondary" onclick="hideAlertsModal()" style="margin-left: 1rem;">Cancel</button>
+                    <button type="submit" class="button" style="margin-left: 1rem;">Save Configuration</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <script>
+        // Socket.IO connection
+        const socket = io();
+        
+        // Chart instance
+        let responseTimeChart;
+
+        // Connection status handling
+        socket.on('connect', () => {
+            updateConnectionStatus(true);
+            socket.emit('subscribe-to-monitoring');
+        });
+
+        socket.on('disconnect', () => {
+            updateConnectionStatus(false);
+        });
+
+        // Real-time updates
+        socket.on('endpoint-update', (data) => {
+            updateEndpointInList(data);
+            fetchMetrics();
+        });
+
+        socket.on('metrics-update', (data) => {
+            updateMetricsDisplay(data.metrics);
+            updateResponseTimeChart(data.metrics);
+        });
+
+        // Handle alert notifications
+        socket.on('alert-sent', (data) => {
+            console.log('Alert sent:', data);
+            // Show a toast notification or update UI
+            showAlertNotification(data);
+        });
+
+        function updateConnectionStatus(connected) {
+            const statusElement = document.getElementById('connectionStatus');
+            const textElement = document.getElementById('connectionText');
+            const metricElement = document.getElementById('connectionStatusMetric');
+            
+            if (connected) {
+                statusElement.className = 'connection-status connected';
+                textElement.textContent = '🟢 Connected';
+                metricElement.className = 'status healthy';
+                metricElement.textContent = 'Connected';
+            } else {
+                statusElement.className = 'connection-status disconnected';
+                textElement.textContent = '🔴 Disconnected';
+                metricElement.className = 'status unhealthy';
+                metricElement.textContent = 'Disconnected';
+            }
+        }
+
+        // Initialize dashboard
+        async function initDashboard() {
+            await fetchEndpoints();
+            await fetchMetrics();
+            await loadAlertConfig();
+            initResponseTimeChart();
+            setInterval(fetchMetrics, 30000); // Update every 30 seconds
+        }
+
+        // Fetch endpoints
+        async function fetchEndpoints() {
+            try {
+                const response = await fetch('/api/monitoring/endpoints');
+                const data = await response.json();
+                
+                if (data.success) {
+                    displayEndpoints(data.data);
+                }
+            } catch (error) {
+                console.error('Error fetching endpoints:', error);
+            }
+        }
+
+        // Fetch metrics
+        async function fetchMetrics() {
+            try {
+                const response = await fetch('/api/metrics/summary');
+                const data = await response.json();
+                
+                if (data.success) {
+                    updateMetricsDisplay(data.data);
+                    document.getElementById('lastUpdate').textContent = new Date().toLocaleTimeString();
+                }
+            } catch (error) {
+                console.error('Error fetching metrics:', error);
+            }
+        }
+
+        // Display endpoints
+        function displayEndpoints(endpoints) {
+            const container = document.getElementById('endpointsList');
+            
+            if (endpoints.length === 0) {
+                container.innerHTML = '<p style="text-align: center; color: #666; padding: 2rem;">No endpoints configured. Add your first endpoint to start monitoring.</p>';
+                return;
+            }
+
+            container.innerHTML = endpoints.map(endpoint => `
+                <div class="endpoint-item">
+                    <div class="endpoint-header">
+                        <span class="endpoint-name">${endpoint.name}</span>
+                        <span class="status ${endpoint.status}">${endpoint.status || 'unknown'}</span>
+                    </div>
+                    <div class="endpoint-details">
+                        <div>URL: ${endpoint.url}</div>
+                        <div>Response Time: ${endpoint.responseTime ? endpoint.responseTime + 'ms' : 'N/A'}</div>
+                        <div>Last Check: ${endpoint.lastCheck ? new Date(endpoint.lastCheck).toLocaleString() : 'Never'}</div>
+                        ${endpoint.error ? `<div style="color: #dc3545;">Error: ${endpoint.error}</div>` : ''}
+                    </div>
+                    <div style="margin-top: 0.5rem;">
+                        <button class="button secondary" onclick="checkEndpoint('${endpoint.id}')">Check Now</button>
+                        <button class="button secondary" onclick="removeEndpoint('${endpoint.id}')" style="margin-left: 0.5rem;">Remove</button>
+                    </div>
+                </div>
+            `).join('');
+        }
+
+        // Update metrics display
+        function updateMetricsDisplay(data) {
+            if (data.overview) {
+                document.getElementById('totalEndpoints').textContent = data.overview.totalEndpoints;
+                document.getElementById('healthyEndpoints').textContent = data.overview.healthyEndpoints;
+                document.getElementById('unhealthyEndpoints').textContent = data.overview.unhealthyEndpoints;
+                document.getElementById('overallUptime').textContent = Math.round(data.overview.overallUptime) + '%';
+            }
+
+            if (data.performance) {
+                document.getElementById('totalRequests').textContent = data.performance.totalRequests;
+                document.getElementById('successRate').textContent = Math.round(data.performance.successRate) + '%';
+                document.getElementById('avgResponseTime').textContent = Math.round(data.performance.averageResponseTime) + 'ms';
+                document.getElementById('failedRequests').textContent = data.performance.failedRequests;
+            }
+        }
+
+        // Initialize response time chart
+        function initResponseTimeChart() {
+            const ctx = document.getElementById('responseTimeChart').getContext('2d');
+            
+            responseTimeChart = new Chart(ctx, {
+                type: 'line',
+                data: {
+                    labels: [],
+                    datasets: [{
+                        label: 'Average Response Time (ms)',
+                        data: [],
+                        borderColor: '#667eea',
+                        backgroundColor: 'rgba(102, 126, 234, 0.1)',
+                        borderWidth: 2,
+                        fill: true,
+                        tension: 0.4
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    scales: {
+                        y: {
+                            beginAtZero: true,
+                            title: {
+                                display: true,
+                                text: 'Response Time (ms)'
+                            }
+                        },
+                        x: {
+                            title: {
+                                display: true,
+                                text: 'Time'
+                            }
+                        }
+                    },
+                    plugins: {
+                        legend: {
+                            display: false
+                        }
+                    }
+                }
+            });
+        }
+
+        // Update response time chart
+        function updateResponseTimeChart(metrics) {
+            if (!responseTimeChart) return;
+
+            const now = new Date().toLocaleTimeString();
+            const responseTime = Math.round(metrics.performance ? metrics.performance.averageResponseTime : 0);
+
+            if (responseTimeChart.data.labels.length > 20) {
+                responseTimeChart.data.labels.shift();
+                responseTimeChart.data.datasets[0].data.shift();
+            }
+
+            responseTimeChart.data.labels.push(now);
+            responseTimeChart.data.datasets[0].data.push(responseTime);
+            responseTimeChart.update('none');
+        }
+
+        // Update endpoint in list
+        function updateEndpointInList(data) {
+            // This would update a specific endpoint in the list
+            // For simplicity, we'll refresh the entire list
+            fetchEndpoints();
+        }
+
+        // Modal functions
+        function showAddEndpointModal() {
+            document.getElementById('addEndpointModal').style.display = 'block';
+        }
+
+        function hideAddEndpointModal() {
+            document.getElementById('addEndpointModal').style.display = 'none';
+            document.getElementById('addEndpointForm').reset();
+        }
+
+        // Email Alerts Modal functions
+        function showAlertsModal() {
+            document.getElementById('alertsModal').style.display = 'block';
+            loadAlertConfig();
+        }
+
+        function hideAlertsModal() {
+            document.getElementById('alertsModal').style.display = 'none';
+        }
+
+        // Load current alert configuration
+        async function loadAlertConfig() {
+            try {
+                const response = await fetch('/api/alerts/config');
+                const result = await response.json();
+                
+                if (result.success) {
+                    const config = result.data;
+                    document.getElementById('alertEnabled').checked = config.enabled;
+                    document.getElementById('alertEmails').value = config.emailRecipients.join('\n');
+                    document.getElementById('alertCooldownInput').value = config.cooldownPeriod / 60000; // Convert ms to minutes
+                    
+                    // Update UI status
+                    updateAlertStatus(config);
+                    
+                    // Check email configuration
+                    const emailStatus = config.emailConfigured ? '✅ Configured' : '❌ Not Configured';
+                    document.getElementById('emailConfigStatus').textContent = emailStatus;
+                }
+            } catch (error) {
+                console.error('Failed to load alert config:', error);
+                document.getElementById('emailConfigStatus').textContent = '❌ Error loading config';
+            }
+        }
+
+        // Save alert configuration
+        document.getElementById('alertConfigForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const enabled = document.getElementById('alertEnabled').checked;
+            const emailText = document.getElementById('alertEmails').value.trim();
+            const cooldownMinutes = parseInt(document.getElementById('alertCooldownInput').value);
+            
+            const emailRecipients = emailText ? emailText.split('\n').map(email => email.trim()).filter(email => email) : [];
+            
+            const config = {
+                enabled: enabled,
+                emailRecipients: emailRecipients,
+                cooldownPeriod: cooldownMinutes * 60000 // Convert minutes to ms
+            };
+
+            try {
+                const response = await fetch('/api/alerts/config', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(config)
+                });
+
+                const result = await response.json();
+                
+                if (result.success) {
+                    hideAlertsModal();
+                    updateAlertStatus(result.data);
+                    alert('Alert configuration saved successfully!');
+                } else {
+                    alert('Error saving configuration: ' + result.error);
+                }
+            } catch (error) {
+                console.error('Failed to save alert config:', error);
+                alert('Failed to save configuration');
+            }
+        });
+
+        // Test email alert
+        async function testEmailAlert() {
+            try {
+                const response = await fetch('/api/alerts/test', {
+                    method: 'POST'
+                });
+
+                const result = await response.json();
+                
+                if (result.success) {
+                    alert(`✅ Test email sent successfully to ${result.data.recipients.length} recipient(s)!`);
+                } else {
+                    alert('❌ Failed to send test email: ' + result.error);
+                }
+            } catch (error) {
+                console.error('Failed to send test email:', error);
+                alert('❌ Failed to send test email');
+            }
+        }
+
+        // Test email connection
+        async function testEmailConnection() {
+            try {
+                document.getElementById('emailConfigStatus').textContent = 'Testing...';
+                
+                const response = await fetch('/api/alerts/test-connection');
+                const result = await response.json();
+                
+                if (result.success && result.data.success) {
+                    document.getElementById('emailConfigStatus').textContent = '✅ Connection verified';
+                } else {
+                    document.getElementById('emailConfigStatus').textContent = '❌ Connection failed: ' + (result.data.error || 'Unknown error');
+                }
+            } catch (error) {
+                console.error('Failed to test email connection:', error);
+                document.getElementById('emailConfigStatus').textContent = '❌ Connection test failed';
+            }
+        }
+
+        // Update alert status in the dashboard
+        function updateAlertStatus(config) {
+            const statusElement = document.getElementById('alertStatus');
+            const recipientsElement = document.getElementById('alertRecipients');
+            const cooldownElement = document.getElementById('alertCooldown');
+            
+            if (config.enabled) {
+                statusElement.textContent = 'Enabled';
+                statusElement.className = 'status healthy';
+            } else {
+                statusElement.textContent = 'Disabled';
+                statusElement.className = 'status unhealthy';
+            }
+            
+            recipientsElement.textContent = config.emailRecipients.length;
+            cooldownElement.textContent = Math.round(config.cooldownPeriod / 60000) + ' minutes';
+        }
+
+        // Show alert notification
+        function showAlertNotification(alertData) {
+            const notification = document.createElement('div');
+            notification.style.cssText = `
+                position: fixed;
+                top: 20px;
+                right: 20px;
+                background: ${alertData.status === 'healthy' ? '#4CAF50' : '#F44336'};
+                color: white;
+                padding: 15px 20px;
+                border-radius: 8px;
+                box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+                z-index: 10000;
+                font-family: inherit;
+                font-size: 14px;
+                max-width: 350px;
+                animation: slideIn 0.3s ease-out;
+            `;
+            
+            notification.innerHTML = `
+                <div style="font-weight: bold; margin-bottom: 5px;">
+                    ${alertData.status === 'healthy' ? '✅' : '🚨'} Alert Sent
+                </div>
+                <div>
+                    ${alertData.endpointName} is now ${alertData.status}
+                </div>
+                <div style="font-size: 12px; opacity: 0.9; margin-top: 5px;">
+                    Sent to ${alertData.recipients} recipient(s)
+                </div>
+            `;
+            
+            document.body.appendChild(notification);
+            
+            // Auto remove after 5 seconds
+            setTimeout(() => {
+                if (notification.parentNode) {
+                    notification.style.animation = 'slideOut 0.3s ease-in';
+                    setTimeout(() => {
+                        document.body.removeChild(notification);
+                    }, 300);
+                }
+            }, 5000);
+        }
+
+        // Add endpoint
+        document.getElementById('addEndpointForm').addEventListener('submit', async (e) => {
+            e.preventDefault();
+            
+            const data = {
+                name: document.getElementById('endpointName').value,
+                url: document.getElementById('endpointUrl').value,
+                method: document.getElementById('endpointMethod').value,
+                expectedStatus: parseInt(document.getElementById('expectedStatus').value),
+                timeout: parseInt(document.getElementById('timeout').value)
+            };
+
+            try {
+                const response = await fetch('/api/monitoring/endpoints', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify(data)
+                });
+
+                const result = await response.json();
+                
+                if (result.success) {
+                    hideAddEndpointModal();
+                    fetchEndpoints();
+                    alert('Endpoint added successfully!');
+                } else {
+                    alert('Error adding endpoint: ' + result.error);
+                }
+            } catch (error) {
+                alert('Error adding endpoint: ' + error.message);
+            }
+        });
+
+        // Check endpoint manually
+        async function checkEndpoint(id) {
+            try {
+                const response = await fetch(`/api/monitoring/endpoints/${id}/check`, {
+                    method: 'POST'
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    setTimeout(fetchEndpoints, 1000); // Refresh after 1 second
+                } else {
+                    alert('Error checking endpoint: ' + result.error);
+                }
+            } catch (error) {
+                alert('Error checking endpoint: ' + error.message);
+            }
+        }
+
+        // Remove endpoint
+        async function removeEndpoint(id) {
+            if (!confirm('Are you sure you want to remove this endpoint?')) {
+                return;
+            }
+
+            try {
+                const response = await fetch(`/api/monitoring/endpoints/${id}`, {
+                    method: 'DELETE'
+                });
+                
+                const result = await response.json();
+                
+                if (result.success) {
+                    fetchEndpoints();
+                } else {
+                    alert('Error removing endpoint: ' + result.error);
+                }
+            } catch (error) {
+                alert('Error removing endpoint: ' + error.message);
+            }
+        }
+
+        // Close modal when clicking outside
+        window.onclick = function(event) {
+            const addModal = document.getElementById('addEndpointModal');
+            const apigeeModal = document.getElementById('apigeeModal');
+            
+            if (event.target === addModal) {
+                hideAddEndpointModal();
+            }
+            if (event.target === apigeeModal) {
+                hideApigeeModal();
+            }
+        }
+
+        // Initialize dashboard when page loads
+        window.addEventListener('load', () => {
+            initDashboard();
+            testApigeeConnection();
+        });
+
+        // Test Apigee connection
+        async function testApigeeConnection() {
+            try {
+                const response = await fetch('/api/monitoring/apigee/test-connection');
+                const data = await response.json();
+                
+                const statusElement = document.getElementById('apigeeStatus');
+                const orgElement = document.getElementById('apigeeOrg');
+                
+                if (data.success && data.data.success) {
+                    statusElement.className = 'status healthy';
+                    statusElement.textContent = 'Connected';
+                    orgElement.textContent = data.data.organization || 'Connected';
+                } else {
+                    statusElement.className = 'status unhealthy';
+                    statusElement.textContent = 'Failed';
+                    orgElement.textContent = 'Connection Failed';
+                }
+            } catch (error) {
+                console.error('Error testing Apigee connection:', error);
+                document.getElementById('apigeeStatus').className = 'status unhealthy';
+                document.getElementById('apigeeStatus').textContent = 'Error';
+            }
+        }
+
+        // Load Apigee proxies
+        async function loadApigeeProxies() {
+            try {
+                const response = await fetch('/api/monitoring/apigee/proxies');
+                const data = await response.json();
+                
+                if (data.success) {
+                    console.log('Apigee proxies:', data.data);
+                    alert(`Found ${data.count} API proxies in your Apigee organization`);
+                } else {
+                    alert('Error loading Apigee proxies: ' + data.error);
+                }
+            } catch (error) {
+                alert('Error loading Apigee proxies: ' + error.message);
+            }
+        }
+
+        // Show Apigee modal
+        function showApigeeModal() {
+            document.getElementById('apigeeModal').style.display = 'block';
+        }
+
+        // Hide Apigee modal
+        function hideApigeeModal() {
+            document.getElementById('apigeeModal').style.display = 'none';
+        }
+
+        // Load Apigee proxies in modal
+        async function loadApigeeProxiesInModal() {
+            const environment = document.getElementById('apigeeEnvironment').value;
+            const container = document.getElementById('apigeeProxiesList');
+            
+            container.innerHTML = '<p style="text-align: center; color: #666;">Loading...</p>';
+            
+            try {
+                const response = await fetch(`/api/monitoring/apigee/deployed/${environment}`);
+                const data = await response.json();
+                
+                if (data.success && data.data.length > 0) {
+                    container.innerHTML = data.data.map(proxy => `
+                        <div style="padding: 0.5rem; border: 1px solid #e9ecef; border-radius: 4px; margin-bottom: 0.5rem;">
+                            <label style="display: flex; align-items: center; cursor: pointer;">
+                                <input type="checkbox" value="${proxy.name}" style="margin-right: 0.5rem;">
+                                <div>
+                                    <strong>${proxy.name}</strong>
+                                    <div style="font-size: 0.8rem; color: #666;">
+                                        Environment: ${proxy.environment} | Revision: ${proxy.revision}
+                                    </div>
+                                </div>
+                            </label>
+                        </div>
+                    `).join('');
+                } else {
+                    container.innerHTML = `<p style="text-align: center; color: #666;">No deployed proxies found in ${environment} environment</p>`;
+                }
+            } catch (error) {
+                container.innerHTML = `<p style="text-align: center; color: #dc3545;">Error loading proxies: ${error.message}</p>`;
+            }
+        }
+
+        // Add selected proxies to monitoring
+        async function addSelectedProxies() {
+            const checkboxes = document.querySelectorAll('#apigeeProxiesList input[type="checkbox"]:checked');
+            const environment = document.getElementById('apigeeEnvironment').value;
+            
+            if (checkboxes.length === 0) {
+                alert('Please select at least one proxy to monitor');
+                return;
+            }
+
+            try {
+                const response = await fetch('/api/monitoring/apigee/generate-endpoints', {
+                    method: 'POST',
+                    headers: {
+                        'Content-Type': 'application/json'
+                    },
+                    body: JSON.stringify({ environment })
+                });
+
+                const result = await response.json();
+                
+                if (result.success) {
+                    hideApigeeModal();
+                    fetchEndpoints();
+                    alert(`Successfully added ${result.data.added} Apigee endpoints for monitoring!`);
+                } else {
+                    alert('Error adding Apigee endpoints: ' + result.error);
+                }
+            } catch (error) {
+                alert('Error adding Apigee endpoints: ' + error.message);
+            }
+        }
+    </script>
+</body>
+</html>
